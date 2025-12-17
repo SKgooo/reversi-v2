@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Reversi (Othello)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for the game board and pieces */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1f2937; /* Dark gray background */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        #game-container {
+            max-width: 900px;
+            width: 100%;
+            background-color: #374151; /* Slightly lighter dark gray for container */
+            border-radius: 1rem;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.5);
+            padding: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        #game-board {
+            border: 8px solid #3b82f6; /* Blue border */
+            border-radius: 0.5rem;
+            background-color: #10b981; /* Classic deep green board */
+            touch-action: manipulation; /* Improves mobile responsiveness/lag */
+        }
+
+        /* Styling for the score/info panels */
+        .player-info {
+            display: flex;
+            align-items: center;
+            padding: 1rem;
+            border-radius: 0.75rem;
+            transition: all 0.3s ease;
+            width: 100%;
+            max-width: 300px;
+        }
+
+        .player-info.active {
+            box-shadow: 0 0 15px rgba(255, 255, 255, 0.4);
+            border: 2px solid #f9fafb;
+            transform: scale(1.05);
+        }
+
+        .piece-visual {
+            width: 30px;
+            height: 30px;
+            border-radius: 50%;
+            margin-right: 1rem;
+            border: 2px solid #f9fafb;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.5);
+        }
+
+        .piece-black {
+            background-color: #1f2937;
+        }
+
+        .piece-white {
+            background-color: #f9fafb;
+        }
+
+        /* Button styling */
+        .game-button {
+            padding: 0.75rem 1.5rem;
+            border-radius: 0.5rem;
+            font-weight: bold;
+            transition: background-color 0.2s, transform 0.1s, box-shadow 0.2s;
+            box-shadow: 0 4px #1c64f2;
+            transform: translateY(0);
+            cursor: pointer;
+        }
+
+        .game-button:hover {
+            background-color: #3b82f6;
+            box-shadow: 0 2px #1c64f2;
+            transform: translateY(2px);
+        }
+
+        .game-button:active {
+            transform: translateY(4px);
+            box-shadow: none;
+        }
+        
+        .mode-radio {
+            cursor: pointer;
+        }
+
+        /* Responsive layout for side panels */
+        @media (min-width: 768px) {
+            #main-content {
+                flex-direction: row;
+                justify-content: space-around;
+            }
+            #game-board {
+                margin: 0 2rem;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container" class="text-white">
+        <h1 class="text-4xl font-bold mb-6 text-yellow-300">Reversi (Othello)</h1>
+        
+        <div id="main-content" class="flex flex-col md:flex-row items-center w-full mb-6 gap-6">
+
+            <!-- Player 1 (Black) Info -->
+            <div id="black-info" class="player-info bg-gray-700 active">
+                <div class="piece-visual piece-black"></div>
+                <div class="flex-grow">
+                    <div class="text-lg font-bold">Black (You)</div>
+                    <div id="black-score" class="text-3xl font-extrabold text-white">2</div>
+                </div>
+            </div>
+
+            <!-- Game Board -->
+            <canvas id="game-board" width="500" height="500"></canvas>
+            
+            <!-- Player 2 (White) Info -->
+            <div id="white-info" class="player-info bg-gray-700">
+                <div class="piece-visual piece-white"></div>
+                <div class="flex-grow">
+                    <div class="text-lg font-bold" id="white-player-label">White (Human)</div>
+                    <div id="white-score" class="text-3xl font-extrabold text-white">2</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Mode Selection -->
+        <div class="mb-4 flex flex-col sm:flex-row gap-4 justify-center">
+            <label class="text-white mode-radio p-2 bg-gray-600 rounded-lg">
+                <input type="radio" name="game-mode" value="PVP" checked>
+                Human vs Human
+            </label>
+            <label class="text-white mode-radio p-2 bg-gray-600 rounded-lg">
+                <input type="radio" name="game-mode" value="PVA" id="ai-mode-radio">
+                Human vs AI (Max Capture)
+            </label>
+        </div>
+        <!-- End Mode Selection -->
+
+        <div id="message-box" class="text-xl font-semibold mb-4 text-center text-blue-300">
+            Black's Turn
+        </div>
+
+        <button id="restart-button" class="game-button bg-blue-500 hover:bg-blue-600 text-white mt-4">
+            Restart Game
+        </button>
+    </div>
+
+    <script>
+        // --- Game Constants ---
+        const BOARD_SIZE = 8;
+        const CELL_COUNT = BOARD_SIZE * BOARD_SIZE;
+        const EMPTY = 0;
+        const BLACK = 1;
+        const WHITE = 2;
+        const PLAYER_COLORS = { [BLACK]: '#1f2937', [WHITE]: '#f9fafb' };
+        const GAME_MODE = {
+            PVP: 'PVP', // Player vs Player
+            PVA: 'PVA'  // Player vs AI
+        };
+        const AI_TURN_DELAY = 1000; // 1 second delay for AI move
+
+        // --- DOM Elements ---
+        const canvas = document.getElementById('game-board');
+        const ctx = canvas.getContext('2d');
+        const blackScoreDisplay = document.getElementById('black-score');
+        const whiteScoreDisplay = document.getElementById('white-score');
+        const blackInfo = document.getElementById('black-info');
+        const whiteInfo = document.getElementById('white-info');
+        const messageBox = document.getElementById('message-box');
+        const restartButton = document.getElementById('restart-button');
+        const whitePlayerLabel = document.getElementById('white-player-label');
+
+        let board = [];
+        let currentPlayer = BLACK;
+        let cellSize;
+        let gameEnded = false;
+        let gameMode = GAME_MODE.PVP; // Default mode
+
+        // --- Core Functions ---
+
+        /**
+         * Initializes the game board to the starting state.
+         */
+        function initializeBoard() {
+            board = Array(BOARD_SIZE).fill(0).map(() => Array(BOARD_SIZE).fill(EMPTY));
+            // Starting four pieces in the center
+            board[3][3] = WHITE;
+            board[3][4] = BLACK;
+            board[4][3] = BLACK;
+            board[4][4] = WHITE;
+
+            currentPlayer = BLACK;
+            gameEnded = false;
+            
+            // Update player 2 label based on mode
+            whitePlayerLabel.textContent = (gameMode === GAME_MODE.PVA) ? 'White (AI)' : 'White (Human)';
+
+            updateUI();
+        }
+
+        /**
+         * Draws the board grid, pieces, and possible moves on the canvas.
+         */
+        function drawBoard() {
+            const size = canvas.width;
+            cellSize = size / BOARD_SIZE;
+
+            // 1. Clear Canvas (Board color is set in CSS, but draw lines)
+            ctx.clearRect(0, 0, size, size);
+
+            // 2. Draw Grid Lines
+            ctx.strokeStyle = '#059669'; // Darker green for lines
+            ctx.lineWidth = 2;
+            for (let i = 1; i < BOARD_SIZE; i++) {
+                // Vertical lines
+                ctx.beginPath();
+                ctx.moveTo(i * cellSize, 0);
+                ctx.lineTo(i * cellSize, size);
+                ctx.stroke();
+
+                // Horizontal lines
+                ctx.beginPath();
+                ctx.moveTo(0, i * cellSize);
+                ctx.lineTo(size, i * cellSize);
+                ctx.stroke();
+            }
+
+            // 3. Draw Pieces
+            const pieceRadius = cellSize * 0.4;
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const piece = board[r][c];
+                    const x = c * cellSize + cellSize / 2;
+                    const y = r * cellSize + cellSize / 2;
+
+                    if (piece !== EMPTY) {
+                        ctx.beginPath();
+                        ctx.arc(x, y, pieceRadius, 0, 2 * Math.PI);
+                        ctx.fillStyle = PLAYER_COLORS[piece];
+                        ctx.fill();
+
+                        // Add a subtle white outline/highlight for depth
+                        ctx.strokeStyle = '#f9fafb';
+                        ctx.lineWidth = 1.5;
+                        ctx.stroke();
+
+                        // Add a central shadow/highlight
+                        const gradient = ctx.createRadialGradient(
+                            x - pieceRadius * 0.2, y - pieceRadius * 0.2, 0,
+                            x, y, pieceRadius
+                        );
+                        gradient.addColorStop(0, 'rgba(255, 255, 255, 0.3)');
+                        gradient.addColorStop(1, 'rgba(0, 0, 0, 0.2)');
+                        ctx.fillStyle = gradient;
+                        ctx.fill();
+                    }
+                }
+            }
+
+            // 4. Draw Possible Moves (Hints)
+            if (!gameEnded) {
+                const validMoves = getValidMoves(currentPlayer);
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'; // Light transparent circle
+                validMoves.forEach(([r, c]) => {
+                    const x = c * cellSize + cellSize / 2;
+                    const y = r * cellSize + cellSize / 2;
+
+                    ctx.beginPath();
+                    ctx.arc(x, y, pieceRadius * 0.3, 0, 2 * Math.PI);
+                    ctx.fill();
+                });
+            }
+        }
+
+        /**
+         * Checks if a move at (r, c) is valid for the given player.
+         * Returns an array of pieces that would be flipped, or null if invalid.
+         * @param {number} r - Row index.
+         * @param {number} c - Column index.
+         * @param {number} player - The player making the move (BLACK or WHITE).
+         * @returns {Array<[number, number]> | null} List of flipped coordinates or null.
+         */
+        function checkMove(r, c, player) {
+            // Guard against uninitialized board and non-empty cells
+            if (board.length !== BOARD_SIZE || board[r][c] !== EMPTY) return null;
+
+            const opponent = player === BLACK ? WHITE : BLACK;
+            const flippedPieces = [];
+
+            // Directions: N, NE, E, SE, S, SW, W, NW
+            const directions = [
+                [-1, 0], [-1, 1], [0, 1], [1, 1],
+                [1, 0], [1, -1], [0, -1], [-1, -1]
+            ];
+
+            for (const [dr, dc] of directions) {
+                let path = [];
+                let currentR = r + dr;
+                let currentC = c + dc;
+
+                // 1. Move along the direction
+                while (currentR >= 0 && currentR < BOARD_SIZE && currentC >= 0 && currentC < BOARD_SIZE) {
+                    const cell = board[currentR][currentC];
+
+                    if (cell === opponent) {
+                        // Found opponent piece, add to path and continue
+                        path.push([currentR, currentC]);
+                        currentR += dr;
+                        currentC += dc;
+                    } else if (cell === player) {
+                        // Found own piece, complete the sandwich. Add path to flipped pieces.
+                        flippedPieces.push(...path);
+                        break; // Stop searching in this direction
+                    } else { // cell === EMPTY
+                        // Path broken.
+                        break;
+                    }
+                }
+            }
+
+            // A move is valid only if at least one piece is flipped.
+            return flippedPieces.length > 0 ? flippedPieces : null;
+        }
+
+        /**
+         * Gets all valid moves for the current player.
+         * @param {number} player - The player to check for.
+         * @returns {Array<[number, number]>} List of valid [r, c] coordinates.
+         */
+        function getValidMoves(player) {
+            // Guard clause against uninitialized board
+            if (board.length !== BOARD_SIZE) return []; 
+
+            const moves = [];
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    // Temporarily treat the cell as empty for checkMove
+                    const originalValue = board[r][c];
+                    board[r][c] = EMPTY; // checkMove expects the cell to be empty
+                    
+                    const flipped = checkMove(r, c, player);
+                    
+                    board[r][c] = originalValue; // Restore original value
+                    
+                    if (flipped) {
+                        moves.push([r, c]);
+                    }
+                }
+            }
+            return moves;
+        }
+        
+        /**
+         * Simple AI: Finds the move that captures the maximum number of opponent pieces.
+         * This uses the same logic as getValidMoves but also stores the flip count.
+         * @returns {[number, number] | null} The best move [r, c] or null if none exist.
+         */
+        function findBestMove() {
+            let bestMove = null;
+            let maxFlips = -1;
+            
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    const originalValue = board[r][c];
+                    if (originalValue !== EMPTY) continue;
+                    
+                    // Temporarily treat the cell as empty for checkMove
+                    board[r][c] = EMPTY;
+                    const flippedPieces = checkMove(r, c, WHITE);
+                    board[r][c] = originalValue;
+                    
+                    if (flippedPieces && flippedPieces.length > maxFlips) {
+                        maxFlips = flippedPieces.length;
+                        bestMove = [r, c];
+                    }
+                }
+            }
+
+            return bestMove;
+        }
+
+
+        /**
+         * Executes a move and updates the board.
+         * @param {number} r - Row index of the move.
+         * @param {number} c - Column index of the move.
+         */
+        function makeMove(r, c) {
+            if (gameEnded) return;
+
+            // checkMove will confirm validity *and* return flips
+            const flippedPieces = checkMove(r, c, currentPlayer); 
+            
+            // Check move validity again, since checkMove function temporarily sets board[r][c] to EMPTY
+            if (!flippedPieces) {
+                // Only show error message if human is playing
+                if (currentPlayer === BLACK || gameMode === GAME_MODE.PVP) {
+                    messageBox.textContent = `Invalid move at (${r+1}, ${c+1}). Try again.`;
+                    messageBox.classList.add('text-red-400');
+                    setTimeout(() => messageBox.classList.remove('text-red-400'), 1500);
+                }
+                return;
+            }
+
+            // 1. Place the new piece
+            board[r][c] = currentPlayer;
+
+            // 2. Flip the pieces
+            flippedPieces.forEach(([fr, fc]) => {
+                board[fr][fc] = currentPlayer;
+            });
+
+            // 3. Change turn
+            switchTurn();
+        }
+
+        /**
+         * Switches the current player and checks for pass/end game conditions.
+         */
+        function switchTurn() {
+            currentPlayer = currentPlayer === BLACK ? WHITE : BLACK;
+
+            // Check if the new player has any valid moves
+            let validMoves = getValidMoves(currentPlayer);
+
+            if (validMoves.length === 0) {
+                // Current player has no moves, check if opponent (old player) has moves
+                const opponent = currentPlayer === BLACK ? WHITE : BLACK;
+                const opponentMoves = getValidMoves(opponent);
+
+                if (opponentMoves.length === 0) {
+                    // Neither player has a move. Game ends.
+                    endGame();
+                    return;
+                } else {
+                    // Pass turn back to opponent
+                    const skippedPlayerName = currentPlayer === BLACK ? 'Black' : 'White';
+                    messageBox.textContent = `${skippedPlayerName}'s turn was skipped (no moves)!`;
+                    currentPlayer = opponent;
+                    
+                    // The message is transient, so update the main message box after a delay
+                    setTimeout(() => switchTurn(), 1000); // Check the next turn's state immediately
+                    return;
+                }
+            }
+            
+            updateUI(); // Update scores/board immediately after turn switch
+
+            // AI Logic: If it's White's turn and we are in Human vs AI mode
+            if (gameMode === GAME_MODE.PVA && currentPlayer === WHITE) {
+                messageBox.textContent = "White (AI) is thinking...";
+                // Wait briefly for the human player to register the switch before AI moves
+                setTimeout(() => {
+                    const move = findBestMove();
+                    if (move) {
+                        // AI found a move, execute it. makeMove will call switchTurn again.
+                        makeMove(move[0], move[1]);
+                    } else {
+                        // AI has no valid moves, which shouldn't happen if validMoves.length > 0, 
+                        // but as a failsafe:
+                        switchTurn(); 
+                    }
+                }, AI_TURN_DELAY); 
+            }
+        }
+
+        /**
+         * Calculates scores and updates the UI.
+         */
+        function updateUI() {
+            let blackScore = 0;
+            let whiteScore = 0;
+
+            for (let r = 0; r < BOARD_SIZE; r++) {
+                for (let c = 0; c < BOARD_SIZE; c++) {
+                    if (board[r][c] === BLACK) {
+                        blackScore++;
+                    } else if (board[r][c] === WHITE) {
+                        whiteScore++;
+                    }
+                }
+            }
+
+            blackScoreDisplay.textContent = blackScore;
+            whiteScoreDisplay.textContent = whiteScore;
+
+            // Update turn indicator
+            blackInfo.classList.remove('active');
+            whiteInfo.classList.remove('active');
+            messageBox.classList.remove('text-red-400', 'text-yellow-400', 'text-green-400');
+            messageBox.classList.add('text-blue-300');
+
+
+            if (!gameEnded) {
+                if (currentPlayer === BLACK) {
+                    blackInfo.classList.add('active');
+                    messageBox.textContent = "Black's Turn";
+                } else {
+                    whiteInfo.classList.add('active');
+                    messageBox.textContent = "White's Turn";
+                }
+            }
+            
+            drawBoard();
+        }
+
+        /**
+         * Handles the end of the game and declares the winner.
+         */
+        function endGame() {
+            gameEnded = true;
+            let blackScore = parseInt(blackScoreDisplay.textContent);
+            let whiteScore = parseInt(whiteScoreDisplay.textContent);
+
+            let winnerMessage;
+            if (blackScore > whiteScore) {
+                winnerMessage = `Game Over! Black wins ${blackScore} to ${whiteScore}!`;
+                messageBox.classList.remove('text-blue-300');
+                messageBox.classList.add('text-green-400');
+            } else if (whiteScore > blackScore) {
+                winnerMessage = `Game Over! White wins ${whiteScore} to ${blackScore}!`;
+                messageBox.classList.remove('text-blue-300');
+                messageBox.classList.add('text-red-400');
+            } else {
+                winnerMessage = "Game Over! It's a Tie!";
+                messageBox.classList.remove('text-blue-300');
+                messageBox.classList.add('text-yellow-400');
+            }
+
+            messageBox.textContent = winnerMessage;
+            // Remove active state from both
+            blackInfo.classList.remove('active');
+            whiteInfo.classList.remove('active');
+        }
+
+        // --- Event Handlers ---
+
+        /**
+         * Handles player clicks on the board.
+         * @param {MouseEvent} event 
+         */
+        function handleCanvasClick(event) {
+            if (gameEnded) return;
+            
+            // Prevent human player from clicking during AI's turn
+            if (gameMode === GAME_MODE.PVA && currentPlayer === WHITE) {
+                messageBox.textContent = "Wait for the AI to move...";
+                return;
+            }
+
+            // Calculate click position relative to the canvas
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+
+            // Calculate grid cell coordinates
+            const col = Math.floor(x / cellSize);
+            const row = Math.floor(y / cellSize);
+
+            if (row >= 0 && row < BOARD_SIZE && col >= 0 && col < BOARD_SIZE) {
+                makeMove(row, col);
+            }
+        }
+
+        /**
+         * Resizes the canvas to maintain aspect ratio and fit the container.
+         */
+        function resizeCanvas() {
+            // Use the container's width as the base size
+            const containerWidth = document.getElementById('main-content').offsetWidth;
+            const maxBoardSize = Math.min(containerWidth * 0.9, 500); // Max 90% of container, up to 500px
+
+            canvas.width = maxBoardSize;
+            canvas.height = maxBoardSize;
+            
+            // Redraw everything after resizing
+            drawBoard();
+        }
+
+        // --- Initialization and Listeners ---
+
+        window.onload = function() {
+            // Event listener for mode change
+            document.querySelectorAll('input[name="game-mode"]').forEach(radio => {
+                radio.addEventListener('change', (e) => {
+                    gameMode = e.target.value;
+                    initializeBoard(); // Restart game with new mode
+                });
+            });
+
+            // SWAPPED ORDER: Initialize board data first, then resize/draw.
+            initializeBoard(); 
+            // Set initial size and draw the board
+            resizeCanvas(); 
+
+            canvas.addEventListener('click', handleCanvasClick);
+            restartButton.addEventListener('click', initializeBoard);
+            window.addEventListener('resize', resizeCanvas);
+        };
+
+    </script>
+</body>
+</html>
